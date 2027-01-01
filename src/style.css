@@ -21,6 +21,7 @@ fieldset{border:0;padding:0;margin:0}legend{font-weight:600;padding:0;margin-bot
 .seg span{display:grid;place-items:center;text-align:center;min-height:46px;padding:4px;border-radius:12px;background:var(--deep);font-size:15px;line-height:1.2}
 .seg input:checked+span{background:var(--foam);color:var(--ink)}.seg input:focus-visible+span{outline:3px solid var(--foam);outline-offset:2px}
 .row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1 1 auto}
+.known{background:#25142f14;border-radius:12px;padding:12px 14px;margin-bottom:14px}.known p:last-child{margin:0}.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}.duo p{margin-top:6px;font-size:15px}
 .ppl{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ppl li{padding:11px 14px;border-radius:12px;background:#8ff0dc24;box-shadow:inset 0 0 0 1px #8ff0dc88;overflow-wrap:anywhere}.ppl .free{background:none;box-shadow:none;border:1px dashed #ffffff55;color:var(--mist)}
 .note{background:var(--deep);border-radius:12px;padding:12px 14px;font-size:15px}
 .link{overflow-wrap:anywhere;user-select:all;font-size:14px}
