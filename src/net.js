@@ -9,7 +9,7 @@ async function openRoom(code,{onState,onPing,onConn}){
     r.set(iv);r.set(c,12);return r};
   const dec=async b=>JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))));
   const up=new Set,cs=BROKERS.map(url=>{
-    const c=mqtt.connect(url,{clean:true,reconnectPeriod:3000,connectTimeout:9000,keepalive:30,queueQoSZero:false});
+    const c=mqtt.connect(url,{clean:true,reconnectPeriod:1500,connectTimeout:9000,keepalive:30,queueQoSZero:false});
     c.on('connect',()=>c.subscribe([topic+'/s',topic+'/p'],{qos:1},()=>{up.add(c);onConn(up.size)}));
     c.on('close',()=>{up.delete(c);onConn(up.size)});
     c.on('error',()=>{});
@@ -17,5 +17,5 @@ async function openRoom(code,{onState,onPing,onConn}){
     return c});
   const send=async(t,o,opt)=>{const m=await enc(o);for(const c of cs)if(c.connected)c.publish(topic+t,m,opt)};
   return{state:s=>send('/s',s,{qos:1,retain:true}),ping:o=>send('/p',o,{qos:0}),
-    wake:()=>cs.forEach(c=>{if(!c.connected)c.reconnect()}),
+    wake:()=>cs.forEach(c=>{if(c.connected)c.stream.destroy();else c.reconnect()}),
     close:()=>cs.forEach(c=>c.end(true))}}

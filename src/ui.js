@@ -12,14 +12,15 @@ function card(c,tag='div',cls='',style=''){
   return`<${tag} class="card ${sp?'sp':''} ${cls}" style="--k:${k};${style}" ${tag==='button'?`data-c="${c}"`:'role="img"'} aria-label="${cname(c)}"><span class="num">${sp?cname(c):val(c)}</span>${svg(ic,'mini')}${svg(ic)}</${tag}>`}
 const store={get(k){try{return JSON.parse(localStorage.getItem('fe:'+k))}catch{return null}},set(k,v){try{localStorage.setItem('fe:'+k,JSON.stringify(v))}catch{}}};
 
-let code='',me=null,S=null,view=null,room=null,solo=false,conn=0,sel=null,queue=[],timer=0,seen=0,shown=0,heard=false,late=false;
-const online=()=>Date.now()-seen<40000;
+let code='',pid='',me=null,S=null,view=null,room=null,solo=false,conn=0,sel=null,queue=[],timer=0,seen={},shown=0,heard=false,late=false;
+const online=i=>Date.now()-(seen[S.ids[i]]||0)<40000;
 const link=()=>location.href.split('#')[0]+'#'+code;
-const save=()=>{if(code)store.set(code,{me,S});if(code&&me!==null)store.set('last',code)};
+const save=()=>{if(code)store.set(code,{pid,S});if(code&&(me!==null||S?.join?.[pid]))store.set('last',code)};
 
 /* ---- Stand übernehmen und Züge nacheinander zeigen ---- */
+const seat=()=>{const i=S?.ids?S.ids.indexOf(pid):-1;me=i<0?null:i};
 function take(s,animate){
-  S=s;save();clearTimeout(timer);timer=0;sel=null;
+  S=s;seat();save();clearTimeout(timer);timer=0;sel=null;
   queue=animate&&s.f?s.f.slice():[];next()}
 function next(){
   let q=queue.shift();if(q&&!queue.length&&q.s.win===undefined)q=null; // letztes Bild = Endstand, nicht warten
@@ -27,7 +28,11 @@ function next(){
   else{timer=0;view=S}
   render();if(!q&&(S.phase==='round'||S.phase==='over')&&me!==null)scores()}
 function onState(s){
-  if(!s||!Number.isInteger(s.v)||!Array.isArray(s.names))return;heard=true;
+  if(!s||!Number.isInteger(s.v)||!(s.join||Array.isArray(s.ids)))return;heard=true;
+  // Noch im Warteraum: Beitritte von allen Geräten zusammenführen, damit niemand verloren geht.
+  if(s.v===0&&S&&S.v===0){const join={...S.join,...s.join},k=o=>Object.keys(o).length;
+    if(k(join)>k(S.join)){S=view={...S,join};save();render()}
+    if(k(join)>k(s.join))room?.state(S);return}
   if(!S||s.v>S.v){if($('dlg').open&&$('dlg').dataset.k==='score')$('dlg').close();take(s,!!S)}
   else if(s.v<S.v)room?.state(S)}
 function go(a){
@@ -38,22 +43,21 @@ function go(a){
 /* ---- Verbindung ---- */
 async function connect(){
   if(!self.crypto?.subtle||!self.mqtt){$('panel').innerHTML='<h1>Flut und Ebbe</h1><p class="note">Die Seite muss über eine https-Adresse geöffnet werden, damit das Online-Spiel funktioniert.</p>';return}
-  const ping=ask=>room?.ping({p:me,ask});
+  const ping=ask=>room?.ping({p:pid,ask});let hid=0;
   room=await openRoom(code,{onState,
-    onPing(o){if(o.ask&&S)room.state(S);if(me===null||o.p!==null&&o.p!==me){const was=online();if(o.p!==null)seen=Date.now();if(!was)render()}},
-    onConn(n){const more=n>conn;conn=n;render();if(more)setTimeout(()=>{ping(true);if(S&&me!==null)room.state(S)},400)}});
+    onPing(o){if(o.ask&&S)room.state(S);if(typeof o.p==='string'&&o.p!==pid){const was=Date.now()-(seen[o.p]||0)<40000;seen[o.p]=Date.now();if(!was)render()}},
+    onConn(n){const more=n>conn;conn=n;render();if(more)setTimeout(()=>{ping(true);if(S)room.state(S)},400)}});
   setInterval(()=>{if(!document.hidden)ping(false);render()},15000);
   setTimeout(()=>{if(!heard&&!S){late=true;render()}},12000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){room.wake();ping(true)}})}
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){hid=Date.now();return}if(Date.now()-hid>10000)room.wake();else ping(true)})}
 
 /* ---- Startseite ---- */
 function start(){
   const last=store.get('last'),name=store.get('name')||'';
-  $('panel').innerHTML=`<h1>Flut und Ebbe</h1><p>Sag voraus, wie viele Stiche du machst, und triff genau diese Zahl.</p>
+  $('panel').innerHTML=`<h1>Flut und Ebbe</h1><p>Zu viert am Tisch: Sag voraus, wie viele Stiche du machst, und triff genau diese Zahl.</p>
   ${last&&store.get(last)?'<button id="resume" class="ghost">Letztes Spiel fortsetzen</button>':''}
   <label>Dein Name<input type="text" id="name" maxlength="14" autocomplete="nickname" value="${esc(name)}"></label>
-  ${seg('bots','Computer-Mitspieler',[[0,'Keiner'],[1,'Einer'],[2,'Zwei']],1)}
-  ${seg('len','Spiellänge',[[8,'8 Runden'],[12,'12 Runden'],[0,'Alle Karten']],8)}
+  ${seg('len','Spiellänge',[[8,'8 Runden'],[12,'12 Runden'],[15,'15 Runden']],8)}
   <button id="make" class="main">Spiel erstellen und einladen</button>
   <div class="row"><button id="solo" class="ghost">Allein üben</button><button id="rules" class="ghost">Regeln</button></div>`;
   if(last&&store.get(last))$('resume').onclick=()=>{location.hash=last};
@@ -62,35 +66,43 @@ const seg=(n,t,o,d)=>`<fieldset><legend>${t}</legend><div class="seg">${o.map(([
 const myName=d=>{const n=$('name').value.trim().slice(0,14)||d;store.set('name',n);return n};
 const rand=()=>[...crypto.getRandomValues(new Uint8Array(20))].map(b=>'abcdefghijkmnpqrstuvwxyz23456789'[b%32]).join('');
 function create(alone){
-  const q=n=>+document.querySelector(`[name=${n}]:checked`).value;let b=q('bots');
-  const names=[myName('Spieler 1'),alone?'Luna':'Gast',...['Rabe','Kröte'].slice(0,b)],bot=names.map((_,i)=>i>1||(alone&&i===1));
-  const s=newGame({names,bot,rounds:q('len')||60/names.length,seed:rand()});me=0;
-  if(alone){solo=true;code='';take(act(s,1,{t:'join',x:names[1]}),true);return}
-  code=rand();S=s;view=s;save();history.replaceState(null,'','#'+code);render();connect()}
+  pid=rand();const s=newGame({rounds:+document.querySelector('[name=len]:checked').value,seed:rand(),host:pid,name:myName('Spieler 1')});
+  if(alone){solo=true;code='';take(act(s,0,{t:'start'}),true);return}
+  code=rand();S=view=s;save();history.replaceState(null,'','#'+code);render();connect()}
 function invite(){
-  const u=link(),web=/^https?:/.test(location.protocol),txt=`Spiel mit mir Flut und Ebbe: ${u}`;
-  $('panel').innerHTML=`<h1>Lade jemanden ein</h1>${web?'':'<p class="note">Du hast die Datei direkt vom Gerät geöffnet. Zum Einladen muss die Seite erst online stehen.</p>'}
-  <p>Schick diesen Link. Sobald die andere Person beitritt, werden die Karten verteilt.</p>
-  <p class="note link" id="url">${esc(u)}</p>
+  const u=link(),web=/^https?:/.test(location.protocol),txt=`Spiel mit uns Flut und Ebbe: ${u}`;
+  $('panel').innerHTML=`<h1>Lade deine Freunde ein</h1>${web?'':'<p class="note">Du hast die Datei direkt vom Gerät geöffnet. Zum Einladen muss die Seite erst online stehen.</p>'}
+  <p>Schick allen denselben Link. Ihr könnt bis zu vier Personen sein.</p>
   <div class="row"><a class="btn main" id="wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">Per WhatsApp senden</a><button id="copy">Link kopieren</button>${navigator.share?'<button id="share">Anders teilen</button>':''}</div>
-  <p id="st">${status()}</p><button id="back" class="ghost">Zurück</button>`;
+  <p class="note link" id="url">${esc(u)}</p>
+  <div id="list"></div><p id="st"></p><button id="begin"></button><button id="back" class="ghost">Zurück</button>`;
   $('copy').onclick=e=>navigator.clipboard.writeText(u).then(()=>e.target.textContent='Kopiert',()=>{getSelection().selectAllChildren($('url'))});
   if(navigator.share)$('share').onclick=()=>navigator.share({text:txt}).catch(()=>{});
-  $('back').onclick=home}
-const status=()=>conn?'Verbunden. Warte auf die andere Person …':'Verbinde …';
+  $('begin').onclick=()=>go({t:'start'});$('back').onclick=home}
+function people(){
+  const o=order(S),free=SEATS-o.length;
+  $('list').innerHTML='<ol class="ppl">'+Array.from({length:SEATS},(_,i)=>o[i]?`<li><b>${esc(o[i][1].n)}</b>${o[i][0]===pid?' (du)':''}</li>`:'<li class="free">Platz frei</li>').join('')+'</ol>';
+  if($('st'))$('st').textContent=!conn?'Verbinde …':S.host!==pid?`Du bist dabei. ${S.join[S.host].n} startet das Spiel.`:!free?'Verbunden. Alle sind da.':'Verbunden. Warte auf weitere Personen …';
+  const g=$('begin');if(g){g.disabled=o.length<2;g.className=free?'':'main';
+    g.textContent=o.length<2?'Starten, sobald jemand da ist':!free?'Spiel starten':`Jetzt starten, Computer ${free===1?'übernimmt einen Platz':`übernehmen ${free} Plätze`}`}}
 function home(){location.href=location.href.split('#')[0]+'#';location.reload()}
 let mode='';
 function lobby(){
-  let m=me===0?'invite':!S?(late?'late':'load'):S.phase==='wait'?'join':'pick';
-  if(m===mode){if(m==='invite')$('st').textContent=status();return}mode=m;
+  const mm=!S?(late?'late':'load'):S.phase!=='wait'?'pick':S.join[pid]?(S.host===pid?'invite':'in'):order(S).length>=SEATS?'full':'join';
+  if(mm!==mode){mode=mm;page(mm)}
+  if($('list'))people()}
+function page(m){
+  const P=$('panel');
   if(m==='invite')return invite();
-  if(m==='load')return $('panel').innerHTML='<h1>Flut und Ebbe</h1><p>Spiel wird geladen …</p>';
-  if(m==='late'){$('panel').innerHTML='<h1>Spiel nicht gefunden</h1><p>Bitte die andere Person, das Spiel kurz zu öffnen. Es erscheint hier dann von selbst.</p><button id="back" class="ghost">Eigenes Spiel starten</button>';$('back').onclick=home;return}
-  if(m==='join'){$('panel').innerHTML=`<h1>${esc(S.names[0])} lädt dich ein</h1><p>${S.rounds} Runden${S.n>2?', dazu '+(S.n===3?'ein Computer-Mitspieler':'zwei Computer-Mitspieler'):''}.</p>
+  if(m==='load')return P.innerHTML='<h1>Flut und Ebbe</h1><p>Spiel wird geladen …</p>';
+  if(m==='late'){P.innerHTML='<h1>Spiel nicht gefunden</h1><p>Bitte jemanden aus der Runde, das Spiel kurz zu öffnen. Es erscheint hier dann von selbst.</p><button id="back" class="ghost">Eigenes Spiel starten</button>';$('back').onclick=home;return}
+  if(m==='full')return P.innerHTML='<h1>Der Tisch ist voll</h1><p>Es sind schon vier Personen dabei.</p><div id="list"></div>';
+  if(m==='in')return P.innerHTML='<h1>Gleich geht es los</h1><div id="list"></div><p id="st"></p>';
+  if(m==='join'){P.innerHTML=`<h1>${esc(S.join[S.host].n)} lädt dich ein</h1><p>${S.rounds} Runden zu viert.</p><div id="list"></div>
     <label>Dein Name<input type="text" id="name" maxlength="14" value="${esc(store.get('name')||'')}"></label><button id="join" class="main">Mitspielen</button><button id="rules" class="ghost">Regeln</button>`;
-    $('rules').onclick=rules;$('join').onclick=()=>{const n=myName('Spieler 2');me=1;go({t:'join',x:n})};return}
-  $('panel').innerHTML=`<h1>Das Spiel läuft schon</h1><p>Wer bist du?</p><div class="row">${[0,1].map(i=>`<button data-p="${i}">${esc(S.names[i])}</button>`).join('')}</div>`;
-  $('panel').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{me=+b.dataset.p;save();take(S,false)})}
+    $('rules').onclick=rules;$('join').onclick=()=>{const n=myName('Spieler '+(order(S).length+1));S=view={...S,join:{...S.join,[pid]:{n,t:Date.now()}}};save();room?.state(S);render()};return}
+  P.innerHTML=`<h1>Das Spiel läuft schon</h1><p>Wer bist du?</p><div class="row">${S.names.map((n,i)=>S.bot[i]?'':`<button data-p="${i}">${esc(n)}</button>`).join('')}</div>`;
+  P.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{pid=S.ids[+b.dataset.p];take(S,false)})}
 
 /* ---- Spieltisch ---- */
 function render(){
@@ -104,7 +116,7 @@ function render(){
   const stat=i=>s.bids[i]===null?'noch keine Ansage':`${s.won[i]} von ${s.bids[i]} Stichen`;
   const others=[];for(let k=1;k<s.n;k++)others.push((me+k)%s.n);
   const act3=!['round','over'].includes(s.phase);
-  $('seats').innerHTML=others.map(i=>`<div class="seat ${act3&&s.turn===i?'on':''}"><b>${s.bot[i]?'':`<i class="${online()?'up':''}" title="${online()?'online':'gerade nicht da'}"></i>`}${esc(s.names[i])}</b>${stat(i)}<br>${s.scores[i]} Punkte</div>`).join('');
+  $('seats').innerHTML=others.map(i=>`<div class="seat ${act3&&s.turn===i?'on':''}"><b>${s.bot[i]?'':`<i class="${online(i)?'up':''}" title="${online(i)?'online':'gerade nicht da'}"></i>`}${esc(s.names[i])}</b>${stat(i)}<br>${s.scores[i]} Punkte</div>`).join('');
   const trumpTxt=s.phase==='trump'?'Trumpf wird gewählt':s.trump<0?'Kein Trumpf':'Trumpf: '+SUITS[s.trump][0];
   let t=`<div class="up1">${s.up===null?'':card(s.up)}<span>${trumpTxt}</span>${s.last&&!s.trick.length?'<button id="bLast" class="ghost" style="min-height:44px;font-size:14px">Letzter Stich</button>':''}</div>`;
   if(s.phase==='play'){
@@ -154,6 +166,7 @@ function scores(){
   if(a){const b=document.createElement('button');b.className='main';b.id='go';b.textContent=a[1];b.onclick=()=>go({t:a[0]});$('dx').before(b);
     if(over){const q=document.createElement('button');q.className='ghost';q.textContent='Zur Startseite';q.onclick=home;$('dx').before(q)}}}
 function rules(){dialog('rules',`<h2>So wird gespielt</h2><ul>
+<li><b>Spieler:</b> Ihr sitzt zu viert am Tisch. Freie Plätze übernimmt der Computer.</li>
 <li><b>Ziel:</b> Sag vor jeder Runde an, wie viele Stiche du machst, und triff genau diese Zahl.</li>
 <li><b>Karten:</b> Vier Farben (Glut, Trank, Stern, Kristall) von 1 bis 13, dazu viermal Flut und viermal Ebbe.</li>
 <li><b>Runden:</b> In Runde 1 gibt es eine Karte, in Runde 2 zwei, und so weiter.</li>
@@ -167,7 +180,7 @@ $('bRules').onclick=rules;$('bScore').onclick=scores;
 function boot(){
   code=location.hash.slice(1);
   if(!/^[a-z0-9]{20}$/.test(code)){code='';start();return}
-  const m=store.get(code);if(m){me=m.me;S=view=m.S}
+  const m=store.get(code);pid=m?.pid||rand();if(m?.pid&&m.S){S=view=m.S;seat()}
   render();if(S&&me!==null&&['round','over'].includes(S.phase))scores();connect()}
 addEventListener('hashchange',()=>location.reload());
 boot();

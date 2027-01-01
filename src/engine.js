@@ -18,8 +18,13 @@ function winner(trick,trump){
   return trick.reduce((a,b)=>power(b.c)>power(a.c)?b:a).p}
 const points=(bid,won)=>bid===won?20+10*won:-10*Math.abs(bid-won);
 
-function newGame({names,bot,rounds,seed,v=0}){
-  const s={v,seed,names,bot,n:names.length,rounds,r:0,phase:'wait',scores:names.map(()=>0),hist:[]};return s}
+// Vor dem Start sammelt join alle Beigetretenen: {id:{n:Name,t:Zeit}}. Der Gastgeber legt beim Start die Plätze fest.
+const SEATS=4,BOTS=['Rabe','Kröte','Luna'];
+const newGame=({rounds,seed,host,name})=>({v:0,seed,rounds,r:0,phase:'wait',host,join:{[host]:{n:name,t:0}}});
+const order=s=>Object.entries(s.join).sort(([a,x],[b,y])=>(b===s.host)-(a===s.host)||x.t-y.t||(a<b?-1:1)).slice(0,SEATS);
+function start4(s){const o=order(s),k=SEATS-o.length;
+  s.n=SEATS;s.ids=[...o.map(x=>x[0]),...Array(k).fill(null)];s.names=[...o.map(x=>x[1].n),...BOTS.slice(0,k)];
+  s.bot=s.ids.map(x=>x===null);s.scores=s.names.map(()=>0);s.hist=[];delete s.join}
 function deal(s){
   s.r++;const d=shuffled(s.seed+'/'+s.r);
   s.dealer=(s.r-1+s.n-1)%s.n;s.hands=[];
@@ -54,7 +59,7 @@ function act(old,p,a){
     step(s,q,s.phase==='trump'?{t:'trump',x:botTrump(h)}:s.phase==='bid'?{t:'bid',x:botBid(h,s)}:{t:'play',x:botCard(h,s,q)},snap)}
   s.v=old.v+1;s.f=f;return s}
 function step(s,p,a,snap){
-  if(a.t==='join'){if(s.phase!=='wait')return 0;s.names[1]=a.x;deal(s);snap(0);return 1}
+  if(a.t==='start'){if(s.phase!=='wait')return 0;start4(s);deal(s);snap(0);return 1}
   if(a.t==='next'){if(s.phase!=='round')return 0;deal(s);snap(600);return 1}
   if(a.t==='again'){if(s.phase!=='over')return 0;s.seed+='+';s.r=0;s.scores=s.scores.map(()=>0);s.hist=[];deal(s);snap(600);return 1}
   if(s.turn!==p||a.t!==s.phase)return 0;
@@ -72,4 +77,4 @@ function step(s,p,a,snap){
   const pts=s.names.map((_,i)=>points(s.bids[i],s.won[i]));
   s.scores=s.scores.map((x,i)=>x+pts[i]);s.hist.push({b:s.bids,w:s.won,p:pts,s:s.scores});
   s.phase=s.r>=s.rounds?'over':'round';snap(0);return 1}
-if(typeof module!=='undefined')module.exports={legal,winner,points,newGame,act,botBid,botCard,botTrump,shuffled,suit,val};
+if(typeof module!=='undefined')module.exports={order,legal,winner,points,newGame,act,botBid,botCard,botTrump,shuffled,suit,val};
