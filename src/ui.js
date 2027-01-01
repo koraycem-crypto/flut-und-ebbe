@@ -1,0 +1,173 @@
+const $=i=>document.getElementById(i),esc=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const SUITS=[['Glut','#b3261e'],['Trank','#12704a'],['Stern','#94600a'],['Kristall','#4a3aa8']];
+const ICON=['M12 2c1 5 7 7 7 13a7 7 0 0 1-14 0c0-3 2-4 2-7 2 1 3 2 3 4 2-2 3-5 2-10zM12 21c-2-1-2-4 0-6 2 2 2 5 0 6',
+ 'M9 2h6M10 2v6L4 18q-1 4 3 4h10q4 0 3-4L14 8V2M7 14h10M10 18h.1M14 17h.1',
+ 'M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.400-2.600zM12 9v6M9 12h6',
+ 'M12 1l6 7-3 14H9L6 8zM6 8h12M12 1 10 8l2 14 2-14z'];
+const WAVE='M12 2a5 5 0 1 0 .1 0M1 17q3-4 6 0t5 0 5 0 6 0M3 21q3-3 5 0t4 0 4 0 5 0',SAND='M15 2a8 8 0 1 0 6 12A8 8 0 0 1 15 2zM4 22h16';
+const svg=(d,c='')=>`<svg class="${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const cname=c=>isFlut(c)?'Flut':isEbbe(c)?'Ebbe':SUITS[suit(c)][0]+' '+val(c);
+function card(c,tag='div',cls='',style=''){
+  const sp=c>51,k=isFlut(c)?'#0f5f63':sp?'#3a2547':SUITS[suit(c)][1],ic=isFlut(c)?WAVE:sp?SAND:ICON[suit(c)];
+  return`<${tag} class="card ${sp?'sp':''} ${cls}" style="--k:${k};${style}" ${tag==='button'?`data-c="${c}"`:'role="img"'} aria-label="${cname(c)}"><span class="num">${sp?cname(c):val(c)}</span>${svg(ic,'mini')}${svg(ic)}</${tag}>`}
+const store={get(k){try{return JSON.parse(localStorage.getItem('fe:'+k))}catch{return null}},set(k,v){try{localStorage.setItem('fe:'+k,JSON.stringify(v))}catch{}}};
+
+let code='',me=null,S=null,view=null,room=null,solo=false,conn=0,sel=null,queue=[],timer=0,seen=0,shown=0,heard=false,late=false;
+const online=()=>Date.now()-seen<40000;
+const link=()=>location.href.split('#')[0]+'#'+code;
+const save=()=>{if(code)store.set(code,{me,S});if(code&&me!==null)store.set('last',code)};
+
+/* ---- Stand übernehmen und Züge nacheinander zeigen ---- */
+function take(s,animate){
+  S=s;save();clearTimeout(timer);timer=0;sel=null;
+  queue=animate&&s.f?s.f.slice():[];next()}
+function next(){
+  let q=queue.shift();if(q&&!queue.length&&q.s.win===undefined)q=null; // letztes Bild = Endstand, nicht warten
+  if(q){view={...q.s,hist:S.hist};timer=setTimeout(next,q.ms)}
+  else{timer=0;view=S}
+  render();if(!q&&(S.phase==='round'||S.phase==='over')&&me!==null)scores()}
+function onState(s){
+  if(!s||!Number.isInteger(s.v)||!Array.isArray(s.names))return;heard=true;
+  if(!S||s.v>S.v){if($('dlg').open&&$('dlg').dataset.k==='score')$('dlg').close();take(s,!!S)}
+  else if(s.v<S.v)room?.state(S)}
+function go(a){
+  if(timer)return;const s=act(S,me,a);if(!s)return;
+  if($('dlg').open)$('dlg').close();
+  take(s,true);room?.state(s)}
+
+/* ---- Verbindung ---- */
+async function connect(){
+  if(!self.crypto?.subtle||!self.mqtt){$('panel').innerHTML='<h1>Flut und Ebbe</h1><p class="note">Die Seite muss über eine https-Adresse geöffnet werden, damit das Online-Spiel funktioniert.</p>';return}
+  const ping=ask=>room?.ping({p:me,ask});
+  room=await openRoom(code,{onState,
+    onPing(o){if(o.ask&&S)room.state(S);if(me===null||o.p!==null&&o.p!==me){const was=online();if(o.p!==null)seen=Date.now();if(!was)render()}},
+    onConn(n){const more=n>conn;conn=n;render();if(more)setTimeout(()=>{ping(true);if(S&&me!==null)room.state(S)},400)}});
+  setInterval(()=>{if(!document.hidden)ping(false);render()},15000);
+  setTimeout(()=>{if(!heard&&!S){late=true;render()}},12000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){room.wake();ping(true)}})}
+
+/* ---- Startseite ---- */
+function start(){
+  const last=store.get('last'),name=store.get('name')||'';
+  $('panel').innerHTML=`<h1>Flut und Ebbe</h1><p>Sag voraus, wie viele Stiche du machst, und triff genau diese Zahl.</p>
+  ${last&&store.get(last)?'<button id="resume" class="ghost">Letztes Spiel fortsetzen</button>':''}
+  <label>Dein Name<input type="text" id="name" maxlength="14" autocomplete="nickname" value="${esc(name)}"></label>
+  ${seg('bots','Computer-Mitspieler',[[0,'Keiner'],[1,'Einer'],[2,'Zwei']],1)}
+  ${seg('len','Spiellänge',[[8,'8 Runden'],[12,'12 Runden'],[0,'Alle Karten']],8)}
+  <button id="make" class="main">Spiel erstellen und einladen</button>
+  <div class="row"><button id="solo" class="ghost">Allein üben</button><button id="rules" class="ghost">Regeln</button></div>`;
+  if(last&&store.get(last))$('resume').onclick=()=>{location.hash=last};
+  $('rules').onclick=rules;$('make').onclick=()=>create(false);$('solo').onclick=()=>create(true)}
+const seg=(n,t,o,d)=>`<fieldset><legend>${t}</legend><div class="seg">${o.map(([v,l])=>`<label><input type="radio" id="${n}${v}" name="${n}" value="${v}" ${v===d?'checked':''}><span>${l}</span></label>`).join('')}</div></fieldset>`;
+const myName=d=>{const n=$('name').value.trim().slice(0,14)||d;store.set('name',n);return n};
+const rand=()=>[...crypto.getRandomValues(new Uint8Array(20))].map(b=>'abcdefghijkmnpqrstuvwxyz23456789'[b%32]).join('');
+function create(alone){
+  const q=n=>+document.querySelector(`[name=${n}]:checked`).value;let b=q('bots');
+  const names=[myName('Spieler 1'),alone?'Luna':'Gast',...['Rabe','Kröte'].slice(0,b)],bot=names.map((_,i)=>i>1||(alone&&i===1));
+  const s=newGame({names,bot,rounds:q('len')||60/names.length,seed:rand()});me=0;
+  if(alone){solo=true;code='';take(act(s,1,{t:'join',x:names[1]}),true);return}
+  code=rand();S=s;view=s;save();history.replaceState(null,'','#'+code);render();connect()}
+function invite(){
+  const u=link(),web=/^https?:/.test(location.protocol),txt=`Spiel mit mir Flut und Ebbe: ${u}`;
+  $('panel').innerHTML=`<h1>Lade jemanden ein</h1>${web?'':'<p class="note">Du hast die Datei direkt vom Gerät geöffnet. Zum Einladen muss die Seite erst online stehen.</p>'}
+  <p>Schick diesen Link. Sobald die andere Person beitritt, werden die Karten verteilt.</p>
+  <p class="note link" id="url">${esc(u)}</p>
+  <div class="row"><a class="btn main" id="wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">Per WhatsApp senden</a><button id="copy">Link kopieren</button>${navigator.share?'<button id="share">Anders teilen</button>':''}</div>
+  <p id="st">${status()}</p><button id="back" class="ghost">Zurück</button>`;
+  $('copy').onclick=e=>navigator.clipboard.writeText(u).then(()=>e.target.textContent='Kopiert',()=>{getSelection().selectAllChildren($('url'))});
+  if(navigator.share)$('share').onclick=()=>navigator.share({text:txt}).catch(()=>{});
+  $('back').onclick=home}
+const status=()=>conn?'Verbunden. Warte auf die andere Person …':'Verbinde …';
+function home(){location.href=location.href.split('#')[0]+'#';location.reload()}
+let mode='';
+function lobby(){
+  let m=me===0?'invite':!S?(late?'late':'load'):S.phase==='wait'?'join':'pick';
+  if(m===mode){if(m==='invite')$('st').textContent=status();return}mode=m;
+  if(m==='invite')return invite();
+  if(m==='load')return $('panel').innerHTML='<h1>Flut und Ebbe</h1><p>Spiel wird geladen …</p>';
+  if(m==='late'){$('panel').innerHTML='<h1>Spiel nicht gefunden</h1><p>Bitte die andere Person, das Spiel kurz zu öffnen. Es erscheint hier dann von selbst.</p><button id="back" class="ghost">Eigenes Spiel starten</button>';$('back').onclick=home;return}
+  if(m==='join'){$('panel').innerHTML=`<h1>${esc(S.names[0])} lädt dich ein</h1><p>${S.rounds} Runden${S.n>2?', dazu '+(S.n===3?'ein Computer-Mitspieler':'zwei Computer-Mitspieler'):''}.</p>
+    <label>Dein Name<input type="text" id="name" maxlength="14" value="${esc(store.get('name')||'')}"></label><button id="join" class="main">Mitspielen</button><button id="rules" class="ghost">Regeln</button>`;
+    $('rules').onclick=rules;$('join').onclick=()=>{const n=myName('Spieler 2');me=1;go({t:'join',x:n})};return}
+  $('panel').innerHTML=`<h1>Das Spiel läuft schon</h1><p>Wer bist du?</p><div class="row">${[0,1].map(i=>`<button data-p="${i}">${esc(S.names[i])}</button>`).join('')}</div>`;
+  $('panel').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{me=+b.dataset.p;save();take(S,false)})}
+
+/* ---- Spieltisch ---- */
+function render(){
+  const inGame=view&&me!==null&&view.phase!=='wait';
+  $('home').hidden=inGame;$('game').hidden=!inGame;
+  if(!inGame){if(code)lobby();return}
+  const s=view,busy=!!timer,mine=s.turn===me&&!busy&&['trump','bid','play'].includes(s.phase),nm=i=>i===me?'Du':esc(s.names[i]);
+  document.title=mine?'Du bist dran – Flut und Ebbe':'Flut und Ebbe';
+  const sum=s.bids.reduce((a,b)=>a+(b??0),0);
+  $('info').innerHTML=`Runde ${s.r} von ${s.rounds}<small>${!solo&&!conn?'Verbindung wird gesucht …':s.bids.includes(null)?'Stiche werden angesagt':`${sum} von ${s.r} Stichen angesagt`}</small>`;
+  const stat=i=>s.bids[i]===null?'noch keine Ansage':`${s.won[i]} von ${s.bids[i]} Stichen`;
+  const others=[];for(let k=1;k<s.n;k++)others.push((me+k)%s.n);
+  const act3=!['round','over'].includes(s.phase);
+  $('seats').innerHTML=others.map(i=>`<div class="seat ${act3&&s.turn===i?'on':''}"><b>${s.bot[i]?'':`<i class="${online()?'up':''}" title="${online()?'online':'gerade nicht da'}"></i>`}${esc(s.names[i])}</b>${stat(i)}<br>${s.scores[i]} Punkte</div>`).join('');
+  const trumpTxt=s.phase==='trump'?'Trumpf wird gewählt':s.trump<0?'Kein Trumpf':'Trumpf: '+SUITS[s.trump][0];
+  let t=`<div class="up1">${s.up===null?'':card(s.up)}<span>${trumpTxt}</span>${s.last&&!s.trick.length?'<button id="bLast" class="ghost" style="min-height:44px;font-size:14px">Letzter Stich</button>':''}</div>`;
+  if(s.phase==='play'){
+    const first=s.trick.length?s.trick[0].p:s.turn;
+    t+='<div id="trick">'+Array.from({length:s.n},(_,k)=>{const p=(first+k)%s.n,x=s.trick[k];return`<div class="slot ${s.win===p?'win':''}">${x?card(x.c,'div',k===s.trick.length-1&&shown!==x.c?'new':''):'<div class="empty"></div>'}<span>${nm(p)}</span></div>`}).join('')+'</div>'}
+  shown=s.trick.length?s.trick[s.trick.length-1].c:-1;
+  const who=esc(s.names[s.turn]);
+  let say=s.win!==undefined?(s.win===me?'Dein Stich':`Stich für ${esc(s.names[s.win])}`)
+    :s.phase==='trump'?(s.turn===me?'Wähle die Trumpffarbe':`${who} wählt den Trumpf`)
+    :s.phase==='bid'?(s.turn===me?'Wie viele Stiche machst du?':`${who} sagt an`)
+    :s.phase==='play'?(s.turn===me?(busy?'':sel===null?'Du bist dran: Karte antippen':'Nochmal antippen zum Ausspielen'):`${who} ist dran`):'';
+  t+=`<div id="say" aria-live="polite">${say}</div>`;
+  if(mine&&s.phase==='bid')t+=`<div id="bids">${Array.from({length:s.r+1},(_,i)=>`<button data-b="${i}">${i}</button>`).join('')}</div>`;
+  if(mine&&s.phase==='trump')t+=`<div id="bids">${SUITS.map((x,i)=>`<button class="t" style="--k:${x[1]}" data-t="${i}">${x[0]}</button>`).join('')}</div>`;
+  if(!act3&&!busy)t+='<button id="bRes" class="main">Ergebnis ansehen</button>';
+  $('table').innerHTML=t;
+  $('me').innerHTML=`<span><b>${esc(s.names[me])}</b><br>${stat(me)}, ${s.scores[me]} Punkte</span>${mine&&s.phase==='play'&&sel!==null?'<button id="bPlay" class="main">Ausspielen</button>':''}`;
+  hand(s,mine);
+  if($('bRes'))$('bRes').onclick=scores;
+  if($('bPlay'))$('bPlay').onclick=()=>go({t:'play',x:sel});
+  if($('bLast'))$('bLast').onclick=()=>dialog('last',`<h2>Letzter Stich</h2><div id="trickL" class="row" style="justify-content:center">${s.last.map(x=>`<div class="slot" style="flex:none">${card(x.c)}<span>${nm(x.p)}</span></div>`).join('')}</div>`);
+  $('table').querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>go({t:'bid',x:+b.dataset.b}));
+  $('table').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>go({t:'trump',x:+b.dataset.t}))}
+function hand(s,mine){
+  const o=c=>isFlut(c)?-1:isEbbe(c)?999:(suit(c)===s.trump?0:100*(suit(c)+1))+20-val(c);
+  const h=s.hands[me].slice().sort((a,b)=>o(a)-o(b)),ok=s.phase==='play'&&s.turn===me?legal(h,s.trick):h;
+  const W=Math.min(innerWidth,900)-28,big=innerWidth>=700&&innerHeight>=700,cw=big?82:66,per=Math.ceil(W/(cw*.5)),rows=h.length>per?2:1,len=Math.ceil(h.length/rows);
+  let html='';for(let r=0;r<rows;r++){const a=h.slice(r*len,(r+1)*len),g=a.length>1?Math.min(6,(W-cw)/(a.length-1)-cw):0;
+    html+=`<div class="hr">${a.map((c,i)=>card(c,'button',(ok.includes(c)?'':'no ')+(sel===c?'sel':''),i?`margin-left:${g}px`:'')).join('')}</div>`}
+  $('hand').innerHTML=html;
+  $('hand').querySelectorAll('button').forEach(b=>b.onclick=()=>{const c=+b.dataset.c;
+    if(!mine||s.phase!=='play')return;
+    if(!ok.includes(c)){sel=null;render();$('say').textContent=`Du musst ${SUITS[leadSuit(s.trick)][0]} bedienen`;return}
+    if(sel===c)return go({t:'play',x:c});sel=c;render();$('hand').querySelector(`[data-c="${c}"]`).focus({preventScroll:true})})}
+addEventListener('resize',()=>render());
+
+/* ---- Fenster ---- */
+function dialog(k,html){const d=$('dlg');d.dataset.k=k;d.innerHTML=html+'<div class="row"><button id="dx" class="ghost">Schließen</button></div>';$('dx').onclick=()=>d.close();if(!d.open)d.showModal();d.scrollTop=0}
+function scores(){
+  const s=S,over=s.phase==='over'&&!timer,top=Math.max(...s.scores),w=s.names.filter((_,i)=>s.scores[i]===top);
+  const head=over?(w.length>1?'Unentschieden':s.scores[me]===top?'Du hast gewonnen':esc(w[0])+' gewinnt'):s.phase==='round'&&!timer?`Runde ${s.r} ist vorbei`:'Punkte';
+  const h=timer?view.hist.slice(0,Math.max(0,view.r-(['round','over'].includes(view.phase)?0:1))):s.hist,tot=h.length?h[h.length-1].s:s.names.map(()=>0);
+  dialog('score',`<h2>${head}</h2><table><thead><tr><th>Runde</th>${s.names.map(n=>`<th>${esc(n)}</th>`).join('')}</tr></thead><tbody>
+  <tr><td><b>Gesamt</b></td>${tot.map(x=>`<td class="num" style="font-size:22px">${x}</td>`).join('')}</tr>
+  ${h.map((r,i)=>`<tr><td>${i+1}</td>${r.p.map((x,j)=>`<td class="${x>0?'hit':'miss'}">${x>0?'+':''}${x}<small>${r.w[j]} von ${r.b[j]}</small></td>`).join('')}</tr>`).reverse().join('')}</tbody></table>`);
+  const a=timer?null:s.phase==='round'?['next','Nächste Runde']:over?['again','Noch ein Spiel']:null;
+  if(a){const b=document.createElement('button');b.className='main';b.id='go';b.textContent=a[1];b.onclick=()=>go({t:a[0]});$('dx').before(b);
+    if(over){const q=document.createElement('button');q.className='ghost';q.textContent='Zur Startseite';q.onclick=home;$('dx').before(q)}}}
+function rules(){dialog('rules',`<h2>So wird gespielt</h2><ul>
+<li><b>Ziel:</b> Sag vor jeder Runde an, wie viele Stiche du machst, und triff genau diese Zahl.</li>
+<li><b>Karten:</b> Vier Farben (Glut, Trank, Stern, Kristall) von 1 bis 13, dazu viermal Flut und viermal Ebbe.</li>
+<li><b>Runden:</b> In Runde 1 gibt es eine Karte, in Runde 2 zwei, und so weiter.</li>
+<li><b>Trumpf:</b> Die aufgedeckte Karte bestimmt die Trumpffarbe. Bei Ebbe gibt es keinen Trumpf, bei Flut wählt der Geber. Sind alle Karten verteilt, gibt es keinen Trumpf.</li>
+<li><b>Bedienen:</b> Die zuerst gespielte Farbe musst du bedienen, wenn du sie hast. Flut und Ebbe darfst du immer spielen.</li>
+<li><b>Stich:</b> Die erste Flut gewinnt immer. Sonst gewinnt der höchste Trumpf, sonst die höchste Karte der angespielten Farbe. Ebbe verliert, außer alle spielen Ebbe: Dann gewinnt die erste.</li>
+<li><b>Eröffnung:</b> Kommt Flut zuerst, darf jeder spielen, was er will. Nach einer Ebbe bestimmt die nächste Farbkarte die Farbe.</li>
+<li><b>Punkte:</b> Ansage getroffen: 20 Punkte und 10 pro Stich. Daneben: minus 10 pro Stich Abweichung.</li></ul>`)}
+$('bRules').onclick=rules;$('bScore').onclick=scores;
+
+function boot(){
+  code=location.hash.slice(1);
+  if(!/^[a-z0-9]{20}$/.test(code)){code='';start();return}
+  const m=store.get(code);if(m){me=m.me;S=view=m.S}
+  render();if(S&&me!==null&&['round','over'].includes(S.phase))scores();connect()}
+addEventListener('hashchange',()=>location.reload());
+boot();
